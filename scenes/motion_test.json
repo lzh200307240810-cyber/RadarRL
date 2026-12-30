@@ -1,0 +1,14 @@
+{
+    "name": "motion_test",
+    "description": "不同步长下的三轴运动和固定姿态。",
+    "dt": 0.02,
+    "entities": [
+        {
+            "id": 7,
+            "name": "test_vehicle",
+            "position": [100, 200, 10],
+            "velocity": [-2, 1, 0.5],
+            "attitude": [0.1, -0.2, 1.5707963267948966]
+        }
+    ]
+}

@@ -1,0 +1,44 @@
+{
+    "name": "radar_stochastic",
+    "description": "在理想雷达示例的相同轨迹上模拟漏检、量测噪声和虚警。",
+    "seed": 42,
+    "dt": 0.01,
+    "entities": [
+        {
+            "id": 1,
+            "name": "station",
+            "platform_type": "ground_station",
+            "position": [0, 0, -2],
+            "velocity": [0, 0, 0],
+            "sensors": [
+                {
+                    "id": 1,
+                    "type": "radar",
+                    "enabled": true,
+                    "offset_m": [0, 0, 2],
+                    "update_period_s": 0.05,
+                    "radar": {
+                        "detection_probability": 0.8,
+                        "range_std_m": 2.0,
+                        "azimuth_std_rad": 0.01,
+                        "elevation_std_rad": 0.005,
+                        "false_alarms_per_scan": 1.5,
+                        "false_alarm_max_range_m": 800.0
+                    }
+                }
+            ]
+        },
+        {
+            "id": 2,
+            "name": "east",
+            "position": [100, 0, 0],
+            "velocity": [10, 0, 0]
+        },
+        {
+            "id": 3,
+            "name": "north",
+            "position": [0, 200, 300],
+            "velocity": [0, 10, 0]
+        }
+    ]
+}

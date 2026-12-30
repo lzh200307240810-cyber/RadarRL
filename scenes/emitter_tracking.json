@@ -1,0 +1,65 @@
+{
+    "name": "emitter_tracking",
+    "description": "两个外部辐射源。合成观测矩阵的列依次为无信号、VS、RWS、TWS、STT。",
+    "seed": 42,
+    "dt": 0.01,
+    "entities": [
+        {
+            "id": 1,
+            "name": "station",
+            "position": [0, 0, -2],
+            "velocity": [0, 0, 0],
+            "sensors": [
+                {
+                    "id": 1,
+                    "type": "radar",
+                    "enabled": true,
+                    "offset_m": [0, 0, 2],
+                    "update_period_s": 0.05,
+                    "radar": {
+                        "detection_probability": 0.8,
+                        "range_std_m": 2.0,
+                        "azimuth_std_rad": 0.01,
+                        "elevation_std_rad": 0.005,
+                        "false_alarms_per_scan": 1.5,
+                        "false_alarm_max_range_m": 800,
+                        "no_signal_class": 0,
+                        "mode_receiver": {
+                            "standby": [1.00, 0.00, 0.00, 0.00, 0.00],
+                            "vs":      [0.10, 0.74, 0.10, 0.04, 0.02],
+                            "rws":     [0.10, 0.07, 0.55, 0.25, 0.03],
+                            "tws":     [0.10, 0.03, 0.25, 0.55, 0.07],
+                            "stt":     [0.10, 0.01, 0.02, 0.07, 0.80]
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "id": 2,
+            "name": "east",
+            "position": [100, 0, 0],
+            "velocity": [10, 0, 0],
+            "emitter_modes": [
+                {"tick": 0, "mode": "standby"},
+                {"tick": 125, "mode": "vs"},
+                {"tick": 205, "mode": "rws"},
+                {"tick": 300, "mode": "tws"},
+                {"tick": 400, "mode": "stt"}
+            ]
+        },
+        {
+            "id": 3,
+            "name": "north",
+            "position": [0, 200, 300],
+            "velocity": [0, 10, 0],
+            "emitter_modes": [
+                {"tick": 0, "mode": "rws"},
+                {"tick": 100, "mode": "tws"},
+                {"tick": 200, "mode": "standby"},
+                {"tick": 300, "mode": "vs"},
+                {"tick": 400, "mode": "rws"}
+            ]
+        }
+    ]
+}

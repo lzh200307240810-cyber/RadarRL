@@ -1,0 +1,38 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "sim_demo (CMake + MSVC)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}\\build\\sim_demo.exe",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "CMake: Build simulation (MSVC)",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "belief_demo (Python + sim_engine)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/python/belief_demo.py",
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}\\build;${workspaceFolder}\\python;${env:PYTHONPATH}"
+            },
+            "preLaunchTask": "CMake: Build simulation (MSVC)",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "multirate_demo (Python + sim_engine)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/python/multirate_demo.py",
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}\\build;${workspaceFolder}\\python;${env:PYTHONPATH}"
+            },
+            "preLaunchTask": "CMake: Build simulation (MSVC)",
+            "console": "integratedTerminal"
+        }
+    ]
+}

@@ -1,0 +1,9 @@
+{
+    "python.analysis.extraPaths": [
+        "${workspaceFolder}/python",
+        "${workspaceFolder}/build"
+    ],
+    "terminal.integrated.env.windows": {
+        "PYTHONPATH": "${workspaceFolder}\\build;${workspaceFolder}\\python;${env:PYTHONPATH}"
+    }
+}

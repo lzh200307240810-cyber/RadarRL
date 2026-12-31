@@ -45,6 +45,7 @@ public:
     [[nodiscard]] State state() const;
     [[nodiscard]] WorldSnapshot snapshot() const;
     [[nodiscard]] std::vector<SensorScan> latest_sensor_scans() const;
+    [[nodiscard]] std::vector<ReceiverFrame> latest_receiver_frames() const;
     [[nodiscard]] std::filesystem::path recording_path() const;
 
 private:

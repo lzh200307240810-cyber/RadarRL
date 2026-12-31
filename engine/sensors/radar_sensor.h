@@ -10,7 +10,8 @@ public:
     explicit RadarSensor(const SensorMount& mount);
     [[nodiscard]] SensorScan sample(const Entity& platform, std::span<const Entity> entities,
                                     Tick tick, double time, std::uint64_t seed = 0,
-                                    MeasurementSources* sources = nullptr) const override;
+                                    MeasurementSources* sources = nullptr,
+                                    BeamPointing pointing = {}) const override;
 
 private:
     SensorId id_;

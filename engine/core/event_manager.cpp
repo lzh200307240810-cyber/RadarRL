@@ -1,11 +1,24 @@
 #include "core/event_manager.h"
 #include "core/world.h"
 
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <utility>
 
 namespace sim {
+
+Tick period_ticks(double seconds, double dt) {
+    const double ratio = seconds / dt;
+    const double ticks = std::round(ratio);
+    const double tolerance = 8 * std::numeric_limits<double>::epsilon() * ticks;
+    if (!std::isfinite(ratio) || ticks < 1 ||
+        ticks >= static_cast<double>(std::numeric_limits<Tick>::max()) ||
+        std::abs(ticks - ratio) > tolerance) {
+        throw std::invalid_argument("update_period_s must be a positive integer multiple of dt");
+    }
+    return static_cast<Tick>(ticks);
+}
 
 EventId EventManager::schedule_once(Tick now, Tick delay, EventCallback callback,
                                     EventPriority priority) {

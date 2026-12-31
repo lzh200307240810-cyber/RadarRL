@@ -45,6 +45,25 @@ def observation(tick, sampled=True, azimuth=None, signal=None, episode=0, rotati
 
 
 class FilterTests(unittest.TestCase):
+    def test_single_track_marginals_include_miss_and_ignore_gated_hits(self):
+        odds = np.array([[np.log(2), -np.inf, np.log(5)]])
+        np.testing.assert_allclose(marginals(odds), [[1 / 8, 2 / 8, 0, 5 / 8]])
+        np.testing.assert_array_equal(marginals(np.array([[-np.inf]])), [[1., 0.]])
+        np.testing.assert_array_equal(marginals(np.array([[1000., 1000.]])), [[0., .5, .5]])
+        np.testing.assert_array_equal(marginals(np.empty((2, 0))), [[1.], [1.]])
+
+    def test_geometry_hit_only_advances_the_mode_prior(self):
+        prior = TargetBelief("T", [100, 0, 0, 0, 0, 0], np.eye(6), [1., 0.])
+        radar = RadarCalibration((1, .01, .01), .9, 1, 800)
+        transition = np.array([[.8, .2], [.1, .9]])
+        tracker = UkfJpdaEstimator([prior], {(1, 1): radar}, mode_names=("x", "y"),
+                                   transition=transition)
+        tracker.reset(.01)
+        step = tracker.update(observation(5, azimuth=0, signal=1))
+        self.assertGreater(step.frames[0].association[0, 1], .99)
+        np.testing.assert_allclose(step.tracks[0].mode_probabilities,
+                                   prior.mode_probabilities @ np.linalg.matrix_power(transition, 5))
+
     def test_silence_is_evidence_only_when_sampled(self):
         def posterior(**kwargs):
             estimator = make_estimator(categorical=True)

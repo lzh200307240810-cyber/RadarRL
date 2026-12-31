@@ -11,6 +11,42 @@
             "console": "integratedTerminal"
         },
         {
+            "name": "array_station_demo (Python + sim_engine)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/python/array_station_demo.py",
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}\\build;${workspaceFolder}\\python;${env:PYTHONPATH}"
+            },
+            "preLaunchTask": "CMake: Build simulation (MSVC)",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "pulse_doppler_demo (Python + sim_engine)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/python/pulse_doppler_demo.py",
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}\\build;${workspaceFolder}\\python;${env:PYTHONPATH}"
+            },
+            "preLaunchTask": "CMake: Build simulation (MSVC)",
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "belief_manager_demo (Python + sim_engine)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/python/belief_manager_demo.py",
+            "cwd": "${workspaceFolder}",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}\\build;${workspaceFolder}\\python;${env:PYTHONPATH}"
+            },
+            "preLaunchTask": "CMake: Build simulation (MSVC)",
+            "console": "integratedTerminal"
+        },
+        {
             "name": "belief_demo (Python + sim_engine)",
             "type": "debugpy",
             "request": "launch",

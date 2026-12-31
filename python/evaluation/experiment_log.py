@@ -20,6 +20,7 @@ CREATE TABLE frames (
 CREATE TABLE measurements (
     frame_id INTEGER REFERENCES frames, ordinal INTEGER, range_m REAL,
     azimuth_rad REAL, elevation_rad REAL, signal_class INTEGER, signal_sampled INTEGER NOT NULL,
+    radial_velocity_mps REAL, measured_doppler_hz REAL, snr_db REAL,
     PRIMARY KEY(frame_id, ordinal)
 );
 CREATE TABLE iq_blocks (
@@ -114,8 +115,9 @@ class ExperimentLog:
                     frame.sampled, _json(frame.origin_m), _json(frame.sensor_to_enu),
                 )).lastrowid
                 returns = frame.measurements
-                self._db.executemany("INSERT INTO measurements VALUES (?,?,?,?,?,?,?)", [
-                    (key, j, m.range_m, m.azimuth_rad, m.elevation_rad, m.signal_class, m.signal_sampled)
+                self._db.executemany("INSERT INTO measurements VALUES (?,?,?,?,?,?,?,?,?,?)", [
+                    (key, j, m.range_m, m.azimuth_rad, m.elevation_rad, m.signal_class,
+                     m.signal_sampled, m.radial_velocity_mps, m.measured_doppler_hz, m.snr_db)
                     for j, m in enumerate(returns)
                 ])
                 ratios = posterior.iq_log_ratios
@@ -144,6 +146,8 @@ class ExperimentLog:
                     (key, str(e.id), _json(e.position), _json(e.velocity), modes.get(e.id))
                     for e in labels.entities
                 ])
+                if not labels.source_ids_available:
+                    continue  # Spectral peaks have no guaranteed unique source.
                 self._db.executemany("INSERT INTO return_truth VALUES (?,?,?)", [
                     (key, j, None if source is None else str(source))
                     for j, source in zip(range(len(returns)), labels.source_ids, strict=True)

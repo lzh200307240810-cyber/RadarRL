@@ -10,6 +10,14 @@ SAMPLES = 256
 SAMPLE_RATE_HZ = 25_600
 
 
+def mode_transition():
+    """Default Markov prior per simulation tick, in MODES order."""
+    n = len(MODES)
+    transition = np.full((n, n), 0.002 / (n - 1))
+    np.fill_diagonal(transition, 0.998)
+    return transition
+
+
 def _reference(width, starts):
     """Known receiver calibration. One period, normalized to unit energy."""
     u = (np.arange(width) + .5) / width - .5

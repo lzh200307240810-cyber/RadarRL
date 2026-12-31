@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from perception.baseband import IqLikelihood, MODES
+from perception.baseband import IqLikelihood, MODES, mode_transition
 from perception.belief import RadarCalibration, TargetBelief, UkfJpdaEstimator
 
 
@@ -36,8 +36,6 @@ def make_estimator(*, categorical=False):
             [0.10, 0.01, 0.02, 0.07, 0.80],
         ] if categorical else None,
     )
-    transition = np.full((n, n), 0.002 / (n - 1))
-    np.fill_diagonal(transition, 0.998)
     return UkfJpdaEstimator(
-        priors, {(1, 1): receiver}, mode_names=MODES, transition=transition,
+        priors, {(1, 1): receiver}, mode_names=MODES, transition=mode_transition(),
     )

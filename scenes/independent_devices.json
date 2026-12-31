@@ -1,0 +1,49 @@
+{
+    "name": "independent_devices",
+    "description": "Two independent receiver clocks, two transmitters and a separate radar.",
+    "dt": 0.01,
+    "seed": 42,
+    "entities": [
+        {
+            "id": 1,
+            "name": "station",
+            "position": [0, 0, -2],
+            "velocity": [0, 0, 0],
+            "sensors": [
+                {"id": 1, "type": "radar", "enabled": true, "update_period_s": 0.05}
+            ],
+            "receivers": [
+                {
+                    "id": 1, "channel_id": 7, "update_period_s": 0.02,
+                    "offset_m": [0, 0, 2], "noise_power": 0.000001
+                },
+                {
+                    "id": 2, "channel_id": 8, "update_period_s": 0.03,
+                    "noise_power": 0.1
+                }
+            ]
+        },
+        {
+            "id": 2,
+            "name": "emitter",
+            "position": [100, 0, 0],
+            "velocity": [10, 0, 0],
+            "emitter_modes": [
+                {"tick": 0, "mode": "standby"},
+                {"tick": 5, "mode": "vs"},
+                {"tick": 20, "mode": "rws"}
+            ],
+            "transmitters": [
+                {
+                    "id": 1, "channel_id": 7, "update_period_s": 0.04,
+                    "signal_power": 1.0, "carrier_hz": 300000000
+                },
+                {
+                    "id": 2, "channel_id": 8, "update_period_s": 0.03,
+                    "signal_power": 0.5,
+                    "emitter_modes": [{"tick": 0, "mode": "tws"}]
+                }
+            ]
+        }
+    ]
+}

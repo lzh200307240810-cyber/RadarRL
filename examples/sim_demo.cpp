@@ -32,7 +32,12 @@ void print_snapshot(const sim::WorldSnapshot& snapshot) {
                   << " velocity (m/s): " << entity.velocity.transpose()
                   << " RPY (rad): " << entity.attitude().transpose()
                   << " type=" << entity.platform_type
-                  << " sensors=" << entity.sensor_count() << '\n';
+                  << " sensors=" << entity.sensor_count();
+        if (entity.transmitter_count() || entity.receiver_count()) {
+            std::cout << " transmitters=" << entity.transmitter_count()
+                      << " receivers=" << entity.receiver_count();
+        }
+        std::cout << '\n';
     }
     std::cout << std::flush;
 }
@@ -46,6 +51,14 @@ void print_scans(const std::vector<sim::SensorScan>& scans) {
             std::cout << "  range_m=" << m.range_m << " azimuth_rad=" << m.azimuth_rad
                       << " elevation_rad=" << m.elevation_rad << '\n';
         }
+    }
+}
+
+void print_receivers(const std::vector<sim::ReceiverFrame>& frames) {
+    for (const auto& frame : frames) {
+        std::cout << "receiver tick=" << frame.tick << " time=" << frame.time
+                  << " s platform=" << frame.platform_id << " receiver=" << frame.receiver_id
+                  << " iq_samples=" << frame.iq.size() << '\n';
     }
 }
 
@@ -122,6 +135,7 @@ int main(int argc, char** argv) try {
         world.finish_recording();
         print_snapshot(world.snapshot());
         print_scans(world.latest_sensor_scans());
+        print_receivers(world.latest_receiver_frames());
         return 0;
     }
     std::cout << "Real-time simulation | dt = " << scene.dt << " s\n"
@@ -136,6 +150,7 @@ int main(int argc, char** argv) try {
         const auto scans = runner.latest_sensor_scans();
         print_snapshot(runner.snapshot());
         print_scans(scans);
+        print_receivers(runner.latest_receiver_frames());
     };
     report();
     auto next_report = Clock::now() + 1s;

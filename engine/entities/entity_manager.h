@@ -37,6 +37,7 @@ public:
 private:
     // The sensor system borrows the ordered entities only during a synchronous sample.
     friend class SensorSystem;
+    friend class DeviceSystem;
     std::size_t index_of(EntityId id) const;
 
     // Only ordered_ determines the order of physics updates and snapshots.

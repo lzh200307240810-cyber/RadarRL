@@ -16,13 +16,25 @@ from perception.baseband import IqLikelihood, MODES, SAMPLE_RATE_HZ, SAMPLES, pr
 from sim_engine import World
 
 
-def single_emitter(mode, signal_power=0.1, detection=1.0):
+def single_emitter(mode, signal_power=0.1, detection=1.0, *, carrier_hz=None,
+                   velocity=(0, 0, 0), displacement=(100, 0, 0),
+                   tx_pitch=0, rx_pitch=0, **receiver):
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     scene["entities"].pop()
     scene["entities"][1]["emitter_modes"] = [{"tick": 0, "mode": mode}]
     radar = scene["entities"][0]["sensors"][0]["radar"]
     radar.update(detection_probability=detection, false_alarms_per_scan=0)
     radar["iq_receiver"]["signal_power"] = signal_power
+    if carrier_hz is not None:
+        radar["iq_receiver"].update(carrier_hz=carrier_hz, **receiver)
+        # The antenna has a 2 m vertical offset. Set relative ENU geometry
+        # at the first scan (t = 50 ms) with a moving receiving platform.
+        host, emitter = scene["entities"]
+        host["velocity"] = [10, 0, 0]
+        host["sensors"][0]["attitude"] = [0, rx_pitch, 0]
+        emitter["attitude"] = [0, tx_pitch, 0]
+        emitter["velocity"] = [10 + velocity[0], velocity[1], velocity[2]]
+        emitter["position"] = (np.array(displacement) - .05 * np.array(velocity)).tolist()
     with TemporaryDirectory() as directory:
         path = Path(directory) / "scene.json"
         path.write_text(json.dumps(scene), encoding="utf-8")
@@ -34,7 +46,96 @@ def advance(world, ticks=5, sample=True):
     return dict(tick=batch["tick"], time=batch["time"], frames=batch["observations"])
 
 
+def delayed(x, seconds):
+    frequencies = np.fft.fftfreq(SAMPLES, 1 / SAMPLE_RATE_HZ)
+    return np.fft.ifft(np.fft.fft(x) * np.exp(-2j * np.pi * frequencies * seconds))
+
+
 class BasebandTests(unittest.TestCase):
+    def test_free_space_loss_and_fractional_delay(self):
+        # At 256 MHz the path lengths below span whole carrier cycles.
+        def block(distance):
+            world = single_emitter("vs", 1e10, carrier_hz=256e6, noise_power=1e-20,
+                                   displacement=(distance, 0, 0))
+            return advance(world)["frames"][0].measurements[0].iq
+
+        c = 299_792_458
+        distance = .75 * c / SAMPLE_RATE_HZ
+        source = block(0)  # Co-located, unity transfer.
+        near, far = block(distance), block(2 * distance)
+        amplitude = 1.5 * c / (4 * np.pi * distance * 256e6)
+        expected = amplitude * delayed(source, distance / c)
+        np.testing.assert_allclose(near, expected, atol=2e-6)
+        np.testing.assert_allclose(far, .5 * delayed(near, distance / c), atol=2e-6)
+        self.assertAlmostEqual(np.linalg.norm(far) / np.linalg.norm(near), .5, places=6)
+
+    def test_horizontal_omni_gain_and_local_antenna_axes(self):
+        def block(displacement=(100, 0, 0), **options):
+            world = single_emitter("vs", 1e6, carrier_hz=299_792_458, noise_power=1e-20,
+                                   displacement=displacement, **options)
+            return advance(world)["frames"][0].measurements[0].iq
+
+        east = block()
+        np.testing.assert_allclose(block((0, -100, 0)), east, atol=2e-6)
+        np.testing.assert_allclose(block((0, 0, 100)), 0, atol=1e-8)
+        np.testing.assert_allclose(block((60, 0, 80)), .36 * east, atol=2e-6)
+        for side in ("tx", "rx"):
+            with self.subTest(side=side):
+                tilted = block(**{f"{side}_pitch": np.pi / 3})
+                np.testing.assert_allclose(tilted, .5 * east, atol=2e-6)
+                boosted = block(**{f"{side}_peak_gain_dbi": 10 * np.log10(6)})
+                np.testing.assert_allclose(boosted, 2 * east, atol=2e-6)
+
+    def test_one_way_doppler_rotates_signal_only(self):
+        # One metre wavelength. A matched standby run isolates receiver noise.
+        def first(velocity, mode="vs"):
+            world = single_emitter(mode, 1e6, carrier_hz=299_792_458, velocity=velocity)
+            m, = advance(world)["frames"][0].measurements
+            self.assertFalse(hasattr(m, "doppler_hz"))
+            return m.iq
+
+        noise = first((0, 0, 0), "standby")
+        reference = first((0, 0, 0)) - noise
+        self.assertGreater(np.linalg.norm(reference), 1e-3)
+        times = np.arange(SAMPLES) / SAMPLE_RATE_HZ
+        for velocity, hz in [((25, 0, 0), -25), ((-25, 0, 0), 25),
+                             ((0, 30, 40), 0), ((25, 30, 40), -25)]:
+            with self.subTest(velocity=velocity):
+                expected = reference * np.exp(2j * np.pi * hz * times)
+                np.testing.assert_allclose(first(velocity) - noise, expected, atol=2e-6)
+
+    def test_doppler_phase_survives_skipped_scan_and_reset(self):
+        def moving(mode):
+            return single_emitter(mode, 1e6, carrier_hz=299_792_458, velocity=(25, 0, 0))
+
+        world = moving("vs")
+        noise = moving("standby")
+        frames = advance(world, 15)["frames"]
+        background = advance(noise, 15)["frames"]
+        signal = [f.measurements[0].iq - b.measurements[0].iq
+                  for f, b in zip(frames, background, strict=True)]
+        # Each 50 ms interval increases range by 1.25 wavelengths.
+        ramp = np.exp(-2j * np.pi * 25 * np.arange(SAMPLES) / SAMPLE_RATE_HZ)
+        for i in (1, 2):
+            delta = 1.25 * i
+            envelope = delayed(signal[0] / ramp, delta / 299_792_458)
+            expected = envelope * ramp * (-1j)**i * 100 / (100 + delta)
+            np.testing.assert_allclose(signal[i], expected, atol=2e-6)
+        self.assertFalse(np.array_equal(background[0].measurements[0].iq,
+                                        background[1].measurements[0].iq))
+        world.reset()
+        advance(world, 10, sample=False)
+        resumed = advance(world)["frames"][0].measurements[0].iq
+        np.testing.assert_array_equal(resumed, frames[2].measurements[0].iq)
+
+    def test_doppler_rejects_invalid_carrier_and_aliased_shift(self):
+        with self.assertRaisesRegex(RuntimeError, "carrier_hz"):
+            single_emitter("vs", carrier_hz=-1)
+        world = single_emitter("vs", carrier_hz=299_792_458,
+                               velocity=(SAMPLE_RATE_HZ / 2, 0, 0))
+        with self.assertRaisesRegex(ValueError, "Nyquist"):
+            advance(world)
+
     def test_iq_view_retains_frame_across_reset_and_world_destruction(self):
         world = single_emitter("vs")
         frame, = advance(world)["frames"]

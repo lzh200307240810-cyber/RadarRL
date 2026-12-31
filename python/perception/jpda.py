@@ -12,6 +12,15 @@ def marginals(log_odds):
     n, m = log_odds.shape
     result = np.zeros((n, m + 1))
     result[:, 0] = 1.0
+    if not m:
+        return result
+    if n == 1:
+        # With one track, missed detection and all hits are mutually exclusive.
+        result[0, 0] = 0.0
+        result[0, 1:] = log_odds[0]
+        result -= result.max()
+        np.exp(result, out=result)
+        return result / result.sum()
     tracks = np.flatnonzero(np.isfinite(log_odds).any(axis=1))
     returns = np.flatnonzero(np.isfinite(log_odds).any(axis=0))
     if not len(tracks):

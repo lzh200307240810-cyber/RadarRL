@@ -17,6 +17,18 @@ Json vector_json(const Eigen::Vector3d& v) {
     return {v.x(), v.y(), v.z()};
 }
 
+void write_modes(Json& object, const std::vector<ModeChange>& modes) {
+    for (const auto& change : modes) {
+        object["emitter_modes"].push_back({{"tick", change.tick}, {"mode", change.mode}});
+    }
+}
+
+Json device_json(const DeviceMount& mount, const Antenna& antenna) {
+    return {{"id", mount.id}, {"enabled", mount.enabled}, {"channel_id", mount.channel_id},
+            {"update_period_s", mount.update_period_s}, {"offset_m", vector_json(mount.offset_m)},
+            {"attitude", vector_json(mount.attitude)}, {"peak_gain_dbi", antenna.peak_gain_dbi}};
+}
+
 Json entity_json(const Entity& entity) {
     Json sensors = Json::array();
     for (const auto& mount : entity.sensors()) {
@@ -47,6 +59,33 @@ Json entity_json(const Entity& entity) {
                     {"signal_power", radar.iq_receiver->signal_power},
                     {"noise_power", radar.iq_receiver->noise_power}
                 };
+                auto& receiver = sensors.back()["radar"]["iq_receiver"];
+                const auto& iq = *radar.iq_receiver;
+                if (iq.carrier_hz != 0) receiver["carrier_hz"] = iq.carrier_hz;
+                if (iq.tx_peak_gain_dbi != Antenna::default_peak_gain_dbi)
+                    receiver["tx_peak_gain_dbi"] = iq.tx_peak_gain_dbi;
+                if (iq.rx_peak_gain_dbi != Antenna::default_peak_gain_dbi)
+                    receiver["rx_peak_gain_dbi"] = iq.rx_peak_gain_dbi;
+            }
+            if (radar.pulse_doppler) {
+                const auto& pd = *radar.pulse_doppler;
+                sensors.back()["radar"]["pulse_doppler"] = {
+                    {"carrier_hz", pd.carrier_hz}, {"sample_rate_hz", pd.sample_rate_hz},
+                    {"bandwidth_hz", pd.bandwidth_hz}, {"prf_hz", pd.prf_hz},
+                    {"pulses", pd.pulses}, {"fast_samples", pd.fast_samples},
+                    {"pulse_samples", pd.pulse_samples}, {"peak_power_w", pd.peak_power_w},
+                    {"antenna_gain_dbi", pd.antenna_gain_dbi},
+                    {"noise_figure_db", pd.noise_figure_db}, {"cell_pfa", pd.cell_pfa},
+                    {"retain_iq", pd.retain_iq}
+                };
+                if (pd.array) {
+                    sensors.back()["radar"]["pulse_doppler"]["array"] = {
+                        {"rows", pd.array->rows}, {"columns", pd.array->columns},
+                        {"max_scan_rad", pd.array->max_scan_rad},
+                        {"element_power_exponent", pd.array->element_power_exponent},
+                        {"front_to_back_db", pd.array->front_to_back_db}
+                    };
+                }
             }
         }
     }
@@ -57,8 +96,23 @@ Json entity_json(const Entity& entity) {
         {"velocity", vector_json(entity.velocity)}, {"attitude", vector_json(entity.attitude())},
         {"sensors", std::move(sensors)}
     };
-    for (const auto& change : entity.emitter_modes) {
-        result["emitter_modes"].push_back({{"tick", change.tick}, {"mode", change.mode}});
+    if (entity.rcs_m2 != 1.0) result["rcs_m2"] = entity.rcs_m2;
+    write_modes(result, entity.emitter_modes);
+    // Older checkpoints omit both arrays when there are no separate devices.
+    for (const auto& mount : entity.transmitters()) {
+        auto device = device_json(mount, mount.transmitter.antenna);
+        device["signal_power"] = mount.transmitter.signal_power;
+        device["carrier_hz"] = mount.transmitter.carrier_hz;
+        write_modes(device, mount.emitter_modes);
+        result["transmitters"].push_back(std::move(device));
+    }
+    for (const auto& mount : entity.receivers()) {
+        auto device = device_json(mount, mount.receiver.antenna);
+        device["noise_power"] = mount.receiver.noise_power;
+        if (mount.receiver.antenna.pattern == Antenna::Pattern::CosineSquared) {
+            device["pattern"] = "cosine_squared";
+        }
+        result["receivers"].push_back(std::move(device));
     }
     return result;
 }
@@ -107,6 +161,39 @@ void optional_field(const Json& object, const char* key, auto& target, auto read
     if (it != object.end()) target = read(*it, key);
 }
 
+PulseDopplerConfig read_pulse_doppler(const Json& object) {
+    if (!object.is_object()) throw std::invalid_argument("pulse_doppler must be an object");
+    PulseDopplerConfig pd;
+    optional_field(object, "carrier_hz", pd.carrier_hz, read_number);
+    optional_field(object, "sample_rate_hz", pd.sample_rate_hz, read_number);
+    optional_field(object, "bandwidth_hz", pd.bandwidth_hz, read_number);
+    optional_field(object, "prf_hz", pd.prf_hz, read_number);
+    optional_field(object, "pulses", pd.pulses, read_uint);
+    optional_field(object, "fast_samples", pd.fast_samples, read_uint);
+    optional_field(object, "pulse_samples", pd.pulse_samples, read_uint);
+    optional_field(object, "peak_power_w", pd.peak_power_w, read_number);
+    optional_field(object, "antenna_gain_dbi", pd.antenna_gain_dbi, read_number);
+    optional_field(object, "noise_figure_db", pd.noise_figure_db, read_number);
+    optional_field(object, "cell_pfa", pd.cell_pfa, read_number);
+    if (object.contains("array")) {
+        const auto& array = object.at("array");
+        if (!array.is_object() || !array.contains("rows") || !array.contains("columns")) {
+            throw std::invalid_argument("array requires rows and columns");
+        }
+        pd.array = PlanarArray{read_uint(array.at("rows"), "rows"),
+                               read_uint(array.at("columns"), "columns")};
+        optional_field(array, "max_scan_rad", pd.array->max_scan_rad, read_number);
+        optional_field(array, "element_power_exponent", pd.array->element_power_exponent, read_number);
+        optional_field(array, "front_to_back_db", pd.array->front_to_back_db, read_number);
+    }
+    if (object.contains("retain_iq")) {
+        const auto& value = object.at("retain_iq");
+        if (!value.is_boolean()) throw std::invalid_argument("retain_iq must be boolean");
+        pd.retain_iq = value.get<bool>();
+    }
+    return pd;
+}
+
 void read_sensors(Entity& entity, const Json& sensors) {
     if (!sensors.is_array()) throw std::invalid_argument("sensors must be an array");
     for (std::size_t i = 0; i < sensors.size(); ++i) {
@@ -126,6 +213,8 @@ void read_sensors(Entity& entity, const Json& sensors) {
                     throw std::invalid_argument("radar must be an object on a radar mount");
                 }
                 auto& radar = mount.radar;
+                optional_field(config, "pulse_doppler", radar.pulse_doppler,
+                    [](const Json& v, const auto&) { return read_pulse_doppler(v); });
                 optional_field(config, "detection_probability", radar.detection_probability, read_number);
                 optional_field(config, "range_std_m", radar.range_std_m, read_number);
                 optional_field(config, "azimuth_std_rad", radar.azimuth_std_rad, read_number);
@@ -139,6 +228,9 @@ void read_sensors(Entity& entity, const Json& sensors) {
                     auto& iq = radar.iq_receiver.emplace();
                     optional_field(receiver, "signal_power", iq.signal_power, read_number);
                     optional_field(receiver, "noise_power", iq.noise_power, read_number);
+                    optional_field(receiver, "carrier_hz", iq.carrier_hz, read_number);
+                    optional_field(receiver, "tx_peak_gain_dbi", iq.tx_peak_gain_dbi, read_number);
+                    optional_field(receiver, "rx_peak_gain_dbi", iq.rx_peak_gain_dbi, read_number);
                 }
                 if (config.contains("mode_receiver")) {
                     const auto& rows = config.at("mode_receiver");
@@ -164,6 +256,64 @@ void read_sensors(Entity& entity, const Json& sensors) {
     }
 }
 
+std::vector<ModeChange> read_modes(const Json& changes) {
+    if (!changes.is_array()) throw std::invalid_argument("emitter_modes must be an array");
+    std::vector<ModeChange> modes;
+    for (const auto& change : changes) {
+        const auto tick = read_uint(change.at("tick"), "emitter_modes.tick");
+        if (tick > std::numeric_limits<std::int64_t>::max()) {
+            throw std::invalid_argument("emitter_modes tick out of range");
+        }
+        modes.push_back({static_cast<std::int64_t>(tick), read_string(change.at("mode"), "mode")});
+    }
+    return modes;
+}
+
+template<class Mount>
+void read_devices(Entity& entity, const Json& object, const std::string& field) {
+    if (!object.contains(field)) return;
+    const auto& devices = object.at(field);
+    if (!devices.is_array()) throw std::invalid_argument(field + " must be an array");
+    for (std::size_t i = 0; i < devices.size(); ++i) {
+        const auto& item = devices[i];
+        try {
+            if (!item.is_object()) throw std::invalid_argument("expected a device object");
+            Mount mount;
+            mount.id = i;
+            optional_field(item, "id", mount.id, read_uint);
+            optional_field(item, "channel_id", mount.channel_id, read_uint);
+            optional_field(item, "offset_m", mount.offset_m, read_vector);
+            optional_field(item, "attitude", mount.attitude, read_vector);
+            optional_field(item, "update_period_s", mount.update_period_s, read_number);
+            if (item.contains("enabled")) {
+                const auto& enabled = item.at("enabled");
+                if (!enabled.is_boolean()) throw std::invalid_argument("enabled must be boolean");
+                mount.enabled = enabled.get<bool>();
+            }
+            if constexpr (std::is_same_v<Mount, TransmitterMount>) {
+                auto& tx = mount.transmitter;
+                optional_field(item, "signal_power", tx.signal_power, read_number);
+                optional_field(item, "carrier_hz", tx.carrier_hz, read_number);
+                optional_field(item, "peak_gain_dbi", tx.antenna.peak_gain_dbi, read_number);
+                if (item.contains("emitter_modes")) mount.emitter_modes = read_modes(item.at("emitter_modes"));
+                entity.mount_transmitter(std::move(mount));
+            } else {
+                auto& rx = mount.receiver;
+                optional_field(item, "noise_power", rx.noise_power, read_number);
+                optional_field(item, "peak_gain_dbi", rx.antenna.peak_gain_dbi, read_number);
+                if (item.contains("pattern")) {
+                    const auto name = read_string(item.at("pattern"), "pattern");
+                    if (name == "cosine_squared") rx.antenna.pattern = Antenna::Pattern::CosineSquared;
+                    else if (name != "dipole") throw std::invalid_argument("unknown receiver pattern");
+                }
+                entity.mount_receiver(std::move(mount));
+            }
+        } catch (const std::exception& error) {
+            throw std::invalid_argument(field + "[" + std::to_string(i) + "]: " + error.what());
+        }
+    }
+}
+
 Entity read_entity(const Json& item) {
     if (!item.is_object()) throw std::invalid_argument("expected an entity object");
     Entity entity;
@@ -179,18 +329,10 @@ Entity read_entity(const Json& item) {
     optional_field(item, "model", entity.model, read_string);
     optional_field(item, "dimensions_m", entity.dimensions_m, read_vector);
     optional_field(item, "mass_kg", entity.mass_kg, read_number);
-    if (item.contains("emitter_modes")) {
-        const auto& changes = item.at("emitter_modes");
-        if (!changes.is_array()) throw std::invalid_argument("emitter_modes must be an array");
-        for (const auto& change : changes) {
-            const auto tick = read_uint(change.at("tick"), "emitter_modes.tick");
-            if (tick > std::numeric_limits<std::int64_t>::max()) {
-                throw std::invalid_argument("emitter_modes tick out of range");
-            }
-            entity.emitter_modes.push_back({static_cast<std::int64_t>(tick),
-                                           read_string(change.at("mode"), "emitter_modes.mode")});
-        }
-    }
+    optional_field(item, "rcs_m2", entity.rcs_m2, read_number);
+    if (item.contains("emitter_modes")) entity.emitter_modes = read_modes(item.at("emitter_modes"));
+    read_devices<TransmitterMount>(entity, item, "transmitters");
+    read_devices<ReceiverMount>(entity, item, "receivers");
     if (item.contains("sensors")) read_sensors(entity, item.at("sensors"));
     entity.validate();
     return entity;

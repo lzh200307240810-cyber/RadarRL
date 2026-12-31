@@ -1,6 +1,8 @@
 #include "sensors/radar_sensor.h"
+#include "channel/baseband.h"
+#include "sensors/pulse_doppler.h"
+#include "physics/rotation.h"
 
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -17,26 +19,18 @@ constexpr double pi = std::numbers::pi;
 
 // Each draw sequence is local to one scan and purpose. Neither target iteration
 // order nor the number of scans before a restored checkpoint affects the result.
-enum class Stream : std::uint32_t { Target, Clutter, Signal, Background };
+enum class Stream : std::uint32_t { Target, Clutter, Signal, Background, Path, Thermal };
 
 std::mt19937_64 generator(std::uint64_t seed, const SensorScan& scan, Stream stream,
                           EntityId target = 0) {
     using Word = std::uint32_t;
-    const auto tick = static_cast<std::uint64_t>(scan.tick);
+    const auto tick = stream == Stream::Path ? 0 : static_cast<std::uint64_t>(scan.tick);
     std::seed_seq key{
         Word(seed), Word(seed >> 32), Word(scan.platform_id), Word(scan.platform_id >> 32),
         Word(scan.sensor_id), Word(scan.sensor_id >> 32), Word(tick), Word(tick >> 32),
         Word(stream), Word(target), Word(target >> 32)
     };
     return std::mt19937_64(key);
-}
-
-Eigen::Matrix3d rotation(const Eigen::Vector3d& rpy) {
-    using Eigen::AngleAxisd;
-    using Eigen::Vector3d;
-    return (AngleAxisd(rpy.z(), Vector3d::UnitZ()) *
-            AngleAxisd(rpy.y(), Vector3d::UnitY()) *
-            AngleAxisd(rpy.x(), Vector3d::UnitX())).toRotationMatrix();
 }
 
 PolarMeasurement polar(const Eigen::Vector3d& local) {
@@ -62,10 +56,13 @@ void add_noise(PolarMeasurement& value, const RadarConfig& config, std::mt19937_
 }
 
 void sample_signal(PolarMeasurement& value, const RadarConfig& config,
-                   std::mt19937_64& rng, const std::string& mode = {}) {
+                   std::mt19937_64& rng, const std::string& mode = {}, const IqLink& link = {}) {
     value.signal_sampled = true;
     if (config.iq_receiver) {
-        value.iq = sample_baseband(*config.iq_receiver, mode, rng);
+        const auto tx = config.iq_receiver->transmitter();
+        const auto rx = config.iq_receiver->receiver();
+        const auto input = link_envelope(tx.emit(mode), tx.antenna, rx.antenna, link, rng);
+        value.iq = rx.sample(input, rng);
         return;
     }
     // Unknown emitters and clutter share a uniform distribution over outcomes.
@@ -112,11 +109,20 @@ void add_clutter(SensorScan& scan, const RadarConfig& config, std::uint64_t seed
 }  // namespace
 
 void RadarConfig::validate() const {
+    if (pulse_doppler) {
+        pulse_doppler->validate();
+        if (iq_receiver || !mode_receiver.empty() || no_signal_class ||
+            detection_probability != 1 || range_std_m != 0 || azimuth_std_rad != 0 ||
+            elevation_std_rad != 0 || false_alarms_per_scan != 0) {
+            throw std::invalid_argument("pulse_doppler cannot use synthetic detections or side channels");
+        }
+    }
     if (iq_receiver) {
         if (!mode_receiver.empty() || no_signal_class) {
             throw std::invalid_argument("iq_receiver cannot be combined with mode_receiver or no_signal_class");
         }
-        iq_receiver->validate();
+        iq_receiver->transmitter().validate();
+        iq_receiver->receiver().validate();
     }
     if (no_signal_class && (mode_receiver.empty() ||
                             *no_signal_class >= mode_receiver.begin()->second.size())) {
@@ -156,7 +162,7 @@ RadarSensor::RadarSensor(const SensorMount& mount)
 
 SensorScan RadarSensor::sample(const Entity& platform, std::span<const Entity> entities,
                                Tick tick, double time, std::uint64_t seed,
-                               MeasurementSources* sources) const {
+                               MeasurementSources* sources, BeamPointing pointing) const {
     if (sources) sources->clear();
     const Eigen::Matrix3d body_to_enu = rotation(platform.attitude());
     const Eigen::Vector3d origin = platform.position + body_to_enu * offset_m_;
@@ -164,6 +170,22 @@ SensorScan RadarSensor::sample(const Entity& platform, std::span<const Entity> e
     SensorScan scan{tick, time, platform.id, id_, {}};
     scan.origin_m = origin;
     scan.sensor_to_enu = enu_to_sensor.transpose();
+    if (config_.pulse_doppler) {
+        const auto& cfg = *config_.pulse_doppler;
+        if (cfg.array) {
+            const double cell = 299792458. / (2 * cfg.sample_rate_hz);
+            scan.beam = RadarBeam{*cfg.array, pointing, cell * cfg.pulse_samples,
+                                  cell * (cfg.fast_samples - cfg.pulse_samples)};
+        }
+        auto rng = generator(seed, scan, Stream::Thermal);
+        auto burst = synthesize_burst(cfg, scan, platform, entities, rng);
+        scan.measurements = detect_burst(burst);
+        if (sources) sources->resize(scan.measurements.size(), std::nullopt);
+        if (burst.config.retain_iq) {
+            scan.radar_burst = std::make_shared<const RadarBurst>(std::move(burst));
+        }
+        return scan;
+    }
     scan.measurements.reserve(entities.size());
     const bool noisy = config_.range_std_m > 0 || config_.azimuth_std_rad > 0 ||
                        config_.elevation_std_rad > 0;
@@ -177,7 +199,13 @@ SensorScan RadarSensor::sample(const Entity& platform, std::span<const Entity> e
         }
         if (config_.iq_receiver || !config_.mode_receiver.empty()) {
             auto rng = generator(seed, scan, Stream::Signal, target.id);
-            sample_signal(value, config_, rng, target.emitter_mode_at(tick));
+            IqLink link;
+            if (config_.iq_receiver && config_.iq_receiver->carrier_hz > 0) {
+                link = {target.position - origin, target.velocity - platform.velocity,
+                        generator(seed, scan, Stream::Path, target.id)(),
+                        rotation(target.attitude()).col(2), scan.sensor_to_enu.col(2)};
+            }
+            sample_signal(value, config_, rng, target.emitter_mode_at(tick), link);
         }
         scan.measurements.push_back(std::move(value));
         if (sources) sources->push_back(target.id);

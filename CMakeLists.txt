@@ -14,9 +14,17 @@ endif()
 find_package(Threads REQUIRED)
 add_library(sim_core
     engine/channel/baseband.cpp
+    engine/channel/propagation.cpp
+    engine/devices/antenna.cpp
+    engine/devices/device_system.cpp
+    engine/devices/planar_array.cpp
+    engine/devices/receiver.cpp
+    engine/devices/transmitter.cpp
+    engine/signals/waveform.cpp
     engine/entities/entity.cpp
     engine/entities/entity_manager.cpp
     engine/sensors/radar_sensor.cpp
+    engine/sensors/pulse_doppler.cpp
     engine/sensors/sensor_system.cpp
     engine/core/event_manager.cpp
     engine/core/scene_loader.cpp

@@ -34,6 +34,7 @@ private:
         EventId event;
         std::unique_ptr<Sensor> model;
         std::optional<SensorScan> latest;
+        std::optional<PlanarArray> array;
     };
 
     const EntityManager& entities_;

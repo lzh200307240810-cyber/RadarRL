@@ -1,0 +1,60 @@
+{
+    "name": "array_station",
+    "description": "One steerable 4x4 pulse radar and eight co-located directional receivers.",
+    "dt": 0.01,
+    "seed": 42,
+    "entities": [
+        {
+            "id": 1, "name": "station",
+            "position": [0, 0, 0], "velocity": [0, 0, 0],
+            "sensors": [{
+                "id": 1, "type": "radar", "enabled": true, "update_period_s": 0.05,
+                "radar": {
+                    "pulse_doppler": {
+                        "array": {
+                            "rows": 4, "columns": 4,
+                            "max_scan_rad": 1.0471975511965976,
+                            "element_power_exponent": 2.0,
+                            "front_to_back_db": 30.0
+                        },
+                        "carrier_hz": 10000000000, "sample_rate_hz": 100000000,
+                        "bandwidth_hz": 50000000, "prf_hz": 5000,
+                        "pulses": 32, "fast_samples": 256, "pulse_samples": 32,
+                        "peak_power_w": 10, "antenna_gain_dbi": 4,
+                        "noise_figure_db": 4, "cell_pfa": 0.000001, "retain_iq": true
+                    }
+                }
+            }],
+            "receivers": [
+                {"id": 1, "channel_id": 7, "pattern": "cosine_squared", "peak_gain_dbi": 6, "noise_power": 1e-8,
+                 "update_period_s": 0.05, "attitude": [0, 0, 0]},
+                {"id": 2, "channel_id": 7, "pattern": "cosine_squared", "peak_gain_dbi": 6, "noise_power": 1e-8,
+                 "update_period_s": 0.05, "attitude": [0, 0, 0.7853981633974483]},
+                {"id": 3, "channel_id": 7, "pattern": "cosine_squared", "peak_gain_dbi": 6, "noise_power": 1e-8,
+                 "update_period_s": 0.05, "attitude": [0, 0, 1.5707963267948966]},
+                {"id": 4, "channel_id": 7, "pattern": "cosine_squared", "peak_gain_dbi": 6, "noise_power": 1e-8,
+                 "update_period_s": 0.05, "attitude": [0, 0, 2.356194490192345]},
+                {"id": 5, "channel_id": 7, "pattern": "cosine_squared", "peak_gain_dbi": 6, "noise_power": 1e-8,
+                 "update_period_s": 0.05, "attitude": [0, 0, 3.141592653589793]},
+                {"id": 6, "channel_id": 7, "pattern": "cosine_squared", "peak_gain_dbi": 6, "noise_power": 1e-8,
+                 "update_period_s": 0.05, "attitude": [0, 0, -2.356194490192345]},
+                {"id": 7, "channel_id": 7, "pattern": "cosine_squared", "peak_gain_dbi": 6, "noise_power": 1e-8,
+                 "update_period_s": 0.05, "attitude": [0, 0, -1.5707963267948966]},
+                {"id": 8, "channel_id": 7, "pattern": "cosine_squared", "peak_gain_dbi": 6, "noise_power": 1e-8,
+                 "update_period_s": 0.05, "attitude": [0, 0, -0.7853981633974483]}
+            ]
+        },
+        {
+            "id": 2, "name": "emitter",
+            "position": [105, 25, 6], "velocity": [4, 3, 0], "rcs_m2": 1,
+            "transmitters": [{
+                "id": 1, "channel_id": 7, "update_period_s": 0.05,
+                "signal_power": 1, "carrier_hz": 300000000,
+                "emitter_modes": [
+                    {"tick": 0, "mode": "vs"}, {"tick": 20, "mode": "rws"},
+                    {"tick": 30, "mode": "standby"}, {"tick": 40, "mode": "tws"}
+                ]
+            }]
+        }
+    ]
+}

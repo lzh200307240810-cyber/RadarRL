@@ -236,7 +236,7 @@ void radar(std::filesystem::path& file, bool iq) {
     sim::SensorMount mount{1, "radar", true};
     mount.radar = {0.8, 0.2, 0.05, 0.03, 2.0, 880};
     if (iq) {
-        mount.radar.iq_receiver = sim::IqConfig{0.24, 0.36};
+        mount.radar.iq_receiver = sim::IqConfig{0.24, 0.36, 300e6, 1.0, 2.0};
     } else {
         mount.radar.mode_receiver = {{"standby", {0.2, 0.8}}, {"vs", {0.9, 0.1}}};
         mount.radar.no_signal_class = 0;
@@ -265,6 +265,97 @@ void radar(std::filesystem::path& file, bool iq) {
         branch->advance(5);
         check(world.latest_sensor_scans() == branch->latest_sensor_scans(),
               "random sequence diverged after checkpoint");
+    }
+}
+
+void pulse_doppler(std::filesystem::path& file) {
+    auto config = scene();
+    config.entities[0].position = {130, 40, -5};
+    config.entities[0].rcs_m2 = 3.5;
+    sim::Entity station{1, "station"};
+    sim::SensorMount mount{1, "radar", true};
+    auto& pd = mount.radar.pulse_doppler.emplace();
+    pd.retain_iq = true;
+    pd.prf_hz = 4000;
+    station.mount_sensor(mount);
+    config.entities.push_back(station);
+    sim::World world(config);
+    file = world.recording_path();
+    world.advance(10);
+    const auto expected = world.latest_sensor_scans().at(0);
+    world.finish_recording();
+    auto restored = sim::SimulationReplay::restore(file, 0, 7);
+    restored->advance(3);
+    check(restored->entity(config.entities[0].id).rcs_m2 == 3.5, "lost RCS");
+    check(expected.radar_burst && !expected.measurements.empty() &&
+          restored->latest_sensor_scans().at(0) == expected, "inconsistent replayed pulse burst");
+}
+
+void array_station(std::filesystem::path& file) {
+    auto config = sim::SceneLoader::load(ARRAY_STATION_SCENE);
+    config.recording.enabled = true;
+    config.recording.checkpoint_every_ticks = 7;
+    auto second = config.entities[0].sensor(1);
+    second.id = 2;
+    second.radar.pulse_doppler->array = sim::PlanarArray{3, 5, .8, 1.5, 22.};
+    config.entities[0].mount_sensor(second);
+    sim::ObservationOptions options;
+    options.beams = {{{1, 1}, {.23, .08}}, {{1, 2}, {-.31, .15}}};
+    sim::World world(config);
+    file = world.recording_path();
+    const auto scans = world.advance_with_observations(10, options);
+    check(scans.frames.size() == 4, "expected two scans on each panel");
+    for (const auto& frame : scans.frames) {
+        check(frame.beam && frame.beam->pointing == options.beams.at({1, frame.sensor_id}),
+              "wrong steering command on panel");
+    }
+    const auto original = world.latest_receiver_frames();
+    world.finish_recording();
+    auto restored = sim::SimulationReplay::restore(file, 0, 7);
+    (void)restored->advance_with_observations(3, options);
+    check(restored->latest_sensor_scans() == world.latest_sensor_scans(), "panel replay diverged");
+    const auto replayed = restored->latest_receiver_frames();
+    check(original.size() == 8 && replayed.size() == 8, "lost sector receivers");
+    for (std::size_t i = 0; i < original.size(); ++i) {
+        check(original[i].boresight_enu && original[i].boresight_enu == replayed[i].boresight_enu &&
+              original[i].iq == replayed[i].iq, "sector pattern or IQ lost during replay");
+    }
+}
+
+void devices(std::filesystem::path& file) {
+    auto config = scene();
+    config.recording.checkpoint_every_ticks = 7;
+    sim::ReceiverMount rx;
+    rx.channel_id = 5;
+    rx.update_period_s = 0.02;
+    rx.offset_m = {0, 0, 1};
+    rx.receiver = {1e-6, sim::Antenna{3.0}};
+    config.entities[0].mount_receiver(rx);
+    sim::World world(config);
+    file = world.recording_path();
+    world.advance(2);
+    sim::Entity source{2, "source", {100, 0, 0}, {10, 0, 0}};
+    sim::TransmitterMount tx;
+    tx.channel_id = 5;
+    tx.update_period_s = 0.1;
+    tx.transmitter = {2, 300e6, sim::Antenna{2.5}};
+    tx.attitude = {0.1, 0.2, 0.3};
+    tx.emitter_modes = {{0, "vs"}, {5, "standby"}, {13, "rws"}};
+    source.mount_transmitter(tx);
+    world.create_entity(source);
+    world.advance(5);
+    // At checkpoint 7 the mode requested at tick 5 has not latched yet.
+    const auto expected = world.advance_with_observations(19).receiver_frames;
+    world.finish_recording();
+    check(sim::SimulationReplay::verify(file).events == 1, "device edit not replayed");
+    auto restored = sim::SimulationReplay::restore(file, 0, 7);
+    check(restored->latest_receiver_frames().empty(), "stale receiver history");
+    check(restored->entity(2).transmitter(0).attitude == tx.attitude, "transmitter pose lost");
+    const auto actual = restored->advance_with_observations(19).receiver_frames;
+    check(actual.size() == 10 && actual.size() == expected.size(), "receiver cadence changed");
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        check(actual[i].tick == expected[i].tick && actual[i].iq == expected[i].iq,
+              "receiver signal diverged after checkpoint");
     }
 }
 
@@ -323,6 +414,9 @@ int main(int argc, char** argv) try {
     else if (name == "replay") replay(file);
     else if (name == "scheduled") scheduled(file);
     else if (name == "radar" || name == "iq") radar(file, name == "iq");
+    else if (name == "devices") devices(file);
+    else if (name == "pulse_doppler") pulse_doppler(file);
+    else if (name == "array_station") array_station(file);
     else if (name == "divergence") divergence(file);
     else throw std::invalid_argument("unknown test name");
     std::filesystem::remove(file);

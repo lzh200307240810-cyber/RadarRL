@@ -26,7 +26,7 @@ def wrap(angle):
     return (angle + np.pi) % (2 * np.pi) - np.pi
 
 
-def project(mean, covariance, origin, rotation, std):
+def project(mean, covariance, origin, rotation, std, platform_velocity=None):
     """Return the predicted measurement, innovation covariance and Kalman gain."""
     # Scaled UKF with alpha=1, beta=2, kappa=0.
     n = len(mean)
@@ -37,6 +37,10 @@ def project(mean, covariance, origin, rotation, std):
     horizontal = np.hypot(x, y)
     points = np.column_stack((np.hypot(horizontal, z), np.arctan2(y, x),
                               np.arctan2(z, horizontal)))
+    if platform_velocity is not None:
+        relative = (mean[3:] + dx[:, 3:] - platform_velocity) @ rotation
+        rate = np.sum(local * relative, axis=1) / np.maximum(points[:, 0], 1e-12)
+        points = np.column_stack((points, rate))
     # Average on the branch nearest the central bearing, including across +/- pi.
     points[:, 1] = points[0, 1] + wrap(points[:, 1] - points[0, 1])
     expected = points[1:].mean(axis=0)
@@ -52,13 +56,16 @@ def project(mean, covariance, origin, rotation, std):
     return expected, innovation, gain
 
 
-def innovations(measurements, expected, innovation):
+def innovations(measurements, expected, innovation, velocity_period=None):
     residual = measurements - expected
     residual[:, 1] = wrap(residual[:, 1])
+    if velocity_period is not None:
+        half = velocity_period / 2
+        residual[:, 3] = (residual[:, 3] + half) % velocity_period - half
     chol = np.linalg.cholesky(innovation)
     white = np.linalg.solve(chol, residual.T)
     squared = np.sum(white**2, axis=0)
-    log_pdf = -0.5 * (squared + 3 * np.log(2 * np.pi)) - np.log(chol.diagonal()).sum()
+    log_pdf = -0.5 * (squared + len(expected) * np.log(2 * np.pi)) - np.log(chol.diagonal()).sum()
     return residual, squared, log_pdf
 
 

@@ -2,6 +2,7 @@
 
 #include "core/event_manager.h"
 #include "core/scene.h"
+#include "devices/device_system.h"
 #include "entities/entity_manager.h"
 #include "sensors/sensor_system.h"
 
@@ -65,6 +66,7 @@ public:
     [[nodiscard]] Entity entity(EntityId id) const;
     [[nodiscard]] WorldSnapshot snapshot() const;
     [[nodiscard]] std::vector<SensorScan> latest_sensor_scans() const;
+    [[nodiscard]] std::vector<ReceiverFrame> latest_receiver_frames() const;
     Tick tick() const { return clock_.tick(); }
     double dt() const { return clock_.dt(); }
     std::uint64_t seed() const { return initial_.seed; }
@@ -80,6 +82,7 @@ private:
     EntityManager entities_;
     EventManager events_;
     SensorSystem sensors_;
+    DeviceSystem devices_;
     std::unique_ptr<SimulationRecorder> recorder_;
 };
 

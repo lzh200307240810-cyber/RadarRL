@@ -1,5 +1,6 @@
 #pragma once
 
+#include "devices/device_mount.h"
 #include "sensors/sensor_mount.h"
 
 #include <Eigen/Core>
@@ -12,11 +13,6 @@
 namespace sim {
 
 using EntityId = std::uint64_t;
-
-struct ModeChange {
-    std::int64_t tick;
-    std::string mode;
-};
 
 // Right-handed east, north, up coordinates in metres and metres per second.
 struct Entity {
@@ -41,6 +37,7 @@ struct Entity {
     // Zero means unspecified. Dimensions follow the three body axes.
     Eigen::Vector3d dimensions_m = Eigen::Vector3d::Zero();
     double mass_kg = 0.0;
+    double rcs_m2 = 1.0;  // Constant point-scatterer radar cross section.
     // Simulation truth only. Changes take effect at the indicated episode tick.
     std::vector<ModeChange> emitter_modes;
     [[nodiscard]] std::string emitter_mode_at(std::int64_t tick) const;
@@ -55,9 +52,22 @@ struct Entity {
     [[nodiscard]] SensorMount sensor(SensorId id) const;
     [[nodiscard]] std::vector<SensorMount> sensors() const { return sensors_; }
 
+    void mount_transmitter(TransmitterMount mount);
+    void mount_receiver(ReceiverMount mount);
+    [[nodiscard]] std::size_t transmitter_count() const { return transmitters_.size(); }
+    [[nodiscard]] std::size_t receiver_count() const { return receivers_.size(); }
+    [[nodiscard]] TransmitterMount transmitter(DeviceId id) const;
+    [[nodiscard]] ReceiverMount receiver(DeviceId id) const;
+    [[nodiscard]] std::vector<TransmitterMount> transmitters() const { return transmitters_; }
+    [[nodiscard]] std::vector<ReceiverMount> receivers() const { return receivers_; }
+    [[nodiscard]] std::string transmitter_mode_at(const TransmitterMount& mount,
+                                                  std::int64_t tick) const;
+
 private:
     Eigen::Vector3d attitude_ = Eigen::Vector3d::Zero();
     std::vector<SensorMount> sensors_;
+    std::vector<TransmitterMount> transmitters_;
+    std::vector<ReceiverMount> receivers_;
 };
 
 }  // namespace sim

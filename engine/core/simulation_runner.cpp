@@ -185,6 +185,12 @@ std::vector<SensorScan> SimulationRunner::latest_sensor_scans() const {
     return world_.latest_sensor_scans();
 }
 
+std::vector<ReceiverFrame> SimulationRunner::latest_receiver_frames() const {
+    auto lock = lock_control(mutex_);
+    if (worker_error_) std::rethrow_exception(worker_error_);
+    return world_.latest_receiver_frames();
+}
+
 std::filesystem::path SimulationRunner::recording_path() const {
     auto lock = lock_control(mutex_);
     return world_.recording_path();

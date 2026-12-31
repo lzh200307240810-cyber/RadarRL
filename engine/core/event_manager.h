@@ -13,6 +13,9 @@ using Tick = std::int64_t;
 using EventId = std::uint64_t;
 using EventCallback = std::function<void(World&, EventId)>;
 
+// Physical devices tick on the same integer grid as the world.
+[[nodiscard]] Tick period_ticks(double seconds, double dt);
+
 // Lower values run first, after the physics update for the due tick.
 enum class EventPriority : int {
     Channel = 10,

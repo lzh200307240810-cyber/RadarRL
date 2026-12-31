@@ -36,11 +36,52 @@
 | `dimensions_m` | `[0,0,0]` | 沿机体 X、Y、Z 轴的尺寸，单位为米 |
 | `mass_kg` | `0` | 质量，单位为千克。尺寸和质量均非负，0 表示未指定 |
 | `sensors` | `[]` | 传感器挂载配置列表 |
+| `transmitters`、`receivers` | `[]` | 按各自周期工作的收发设备 |
 | `emitter_modes` | `[]` | 外部辐射源工作模式时间表，每项含 `tick` 和非空字符串 `mode` |
 
-每个挂载项的字段均可省略。`id` 默认为数组下标（从 0 开始），在同一实体上必须唯一。`type` 默认为 `"generic"`，`enabled` 默认为 `false`，`update_period_s` 默认为 `0.05` 秒且必须大于零。`offset_m` 和 `attitude` 分别表示相对机体的位置和姿态，均默认 `[0,0,0]`。
+`sensors` 中每个挂载项的字段均可省略。`id` 默认为数组下标（从 0 开始），在同一实体上必须唯一。`type` 默认为 `"generic"`，`enabled` 默认为 `false`，`update_period_s` 默认为 `0.05` 秒且必须大于零。`offset_m` 和 `attitude` 分别表示相对机体的位置和姿态，均默认 `[0,0,0]`。
 
-平台类型、尺寸、质量不改变匀速运动。当前仅为已启用的 `radar` 挂载创建采样任务，其他类型保留配置。
+平台类型、尺寸、质量不改变匀速运动。`sensors` 数组中仅为已启用的 `radar` 挂载创建采样任务，其他类型保留配置。
+
+### 独立收发设备
+
+在实体上配置 `transmitters` 和 `receivers` 数组。运行[示例场景](../scenes/independent_devices.json)后，末尾会显示两台接收机各自最新的采样步数和样本量。
+
+```powershell
+.\build\sim_demo.exe --scene scenes/independent_devices.json --batch
+```
+
+| 字段 | 默认值 | 作用 |
+|---|---|---|
+| `id`、`enabled` | 数组下标、`true` | 同一平台同类设备 ID 唯一。禁用时保留配置，不注册任务 |
+| `channel_id` | `0` | 同一逻辑通道上的不同平台可相互收发，不接收本机信号 |
+| `update_period_s` | `0.05` | 启用时必须为 `dt` 的正整数倍 |
+| `offset_m`、`attitude` | `[0,0,0]` | 机体系位置及横滚、俯仰、偏航，单位为米和弧度 |
+| `peak_gain_dbi` | 约 1.76 | 各台设备的天线峰值增益 |
+| 发射机 `signal_power`、`carrier_hz` | `0.1`、`0` | 发射功率和载频。正载频启用单程传播 |
+| 发射机 `emitter_modes` | 继承实体时间表 | 非空时覆盖实体时间表。首项从第 0 步开始，双方均为空时静默 |
+| 接收机 `noise_power` | `1.0` | 每个复采样点的噪声功率，须为正数 |
+| 接收机 `pattern` | `"dipole"` | 偶极子以局部 +Z 为轴。选 `"cosine_squared"` 时以前向 +X 为主轴，半功率波束宽度 90°，背向增益为零 |
+
+[联合场景](../scenes/array_station.json)中，平台 1 只有一部主动雷达，阵元不单独调度。八台同址接收机分别使用 ID 1 至 8，指向从机体 +X 起绕 +Z 每隔 45° 分布。它们共享逻辑通道 7。同平台、同通道的定向接收机对每个发射源共享衰落和初始循环时移，接收机热噪声独立。此模型适用于近似共址的扇区天线。
+
+所有设备共用世界时钟。发射机从第 0 步初始化，在每个到期步读取时间表，两次更新之间保持原波形。接收机在首个周期结束时开始采样。同一步内先更新发射机，再采样接收机。示例中通道 7 的模式在第 5 步请求切换，发射周期为 4 步，因此第 8 步采样才反映新模式。
+
+C++ 可在创建实体前调用 `mount_transmitter()` 和 `mount_receiver()`。运行中新增实体按回合第 0 步对齐，删除实体会注销任务。回放从检查点按最近一次到期步重建发射状态，再按种子重算后续信号。SQLite 保存设备配置和场景编辑，不逐帧保存独立接收机的原始 I/Q。
+
+`World::latest_receiver_frames()` 和 `SimulationRunner::latest_receiver_frames()` 返回每台接收机最近一次采样的副本。`World::advance_with_observations()` 的 `receiver_frames` 留下本次推进内的所有采样。详见 [Python 读取示例](observations.md#独立接收帧)。
+
+### 单次推进的设备调度
+
+对已加载 `independent_devices.json` 的世界，下面的指令只让平台 1 的雷达 1 和接收机 2 采样 10 步，然后全部停采 10 步。
+
+```cpp
+sim::DeviceSchedule plan{.radars = {{1, 1}}, .receivers = {{1, 2}}};
+auto selected = world.advance_with_observations(10, {.schedule = plan});
+auto idle = world.advance_with_observations(10, {.schedule = sim::DeviceSchedule{}});
+```
+
+每次调用独立选择设备。省略 `schedule` 时恢复默认行为，`sample` 只控制雷达。显式计划与 `sample=false` 互斥。引擎在推进前检查设备是否已启用并注册。停采期间保留最近一次真实采样结果，时钟、运动、发射机和周期任务照常推进。计划属于外部决策，SQLite 回放不会自动重放这些动作。
 
 ### C++ 姿态和挂载接口
 
@@ -122,7 +163,11 @@ int main() {
 1. `schedule_once(delay, callback)` 与 `schedule_periodic(period, callback)` 使用相对当前步的正整数。首次到期分别在 `tick + delay`、`tick + period`。同一世界内 ID 唯一，重置后不复用。
 2. 每步先更新运动，再执行到期回调。顺序为 `Channel → Sensor → Belief → Decision → Normal`，同优先级按最初注册顺序执行。默认优先级为 `Normal`。
 3. 回调中可用传入的 `World&` 查询或修改实体、添加未来事件、取消自身或尚未执行的事件。请勿保留该引用。回调中递归推进、重置、结束记录或调用所属 runner 会抛出异常。
-4. `pending_event_count()` 返回待执行任务数，包含雷达采样任务。取消成功返回 `true`。`reset()` 清空原任务和量测缓存，按初始场景重建雷达任务。Python 环境自行重新注册周期事件。回调抛错时当前推进立即停止，需重置后再推进。后台失败通过 `snapshot()` 或 `stop()` 报告，先调用 `stop()` 回收线程。
+4. `pending_event_count()` 返回待执行任务数，包含雷达、发射机和接收机的周期任务。取消成功返回 `true`。`reset()` 清空原任务和量测缓存，按初始场景重建设备任务。Python 环境自行重新注册周期事件。回调抛错时当前推进立即停止，需重置后再推进。后台失败通过 `snapshot()` 或 `stop()` 报告，先调用 `stop()` 回收线程。
+
+## 选择主动雷达模型
+
+在雷达挂载的 `radar` 对象中加入 `"pulse_doppler": {}` 即可启用[信号级主动雷达](pulse_doppler.md)。它使用有限接收时间窗和实体的 `rcs_m2`（默认 1 平方米，0 表示无散射）。默认采用三阵元接收，设置 `pulse_doppler.array` 后启用可电子扫描的平面阵列。在 `World::advance_with_observations` 的 `ObservationOptions::beams` 中按平台和雷达 ID 给出本周期指向。省略 `pulse_doppler` 时使用下文的几何量测模型。
 
 ## 运行随机雷达示例
 
@@ -143,7 +188,7 @@ int main() {
 | `elevation_std_rad` | 0 | 0.005 | 俯仰角噪声标准差，弧度 |
 | `false_alarms_per_scan` | 0 | 1.5 | 每帧虚警数的泊松分布均值，允许 0 到 100000 |
 | `false_alarm_max_range_m` | 1000 | 800 | 虚警距离上限，单位为米，须为正数。真实目标不受此上限影响 |
-| `iq_receiver` | 关闭 | 见基带场景 | 非负的平均信号功率 `signal_power` 和正噪声功率 `noise_power` |
+| `iq_receiver` | 关闭 | 见基带场景 | 非负信号功率 `signal_power` 和正噪声功率 `noise_power`。设 `carrier_hz > 0` 可启用[单程传播与天线方向图](observations.md#单程传播与天线方向图) |
 | `mode_receiver` | 关闭 | 见类别场景 | 各模式对应的类别概率向量，等长且每行非负、和为 1 |
 | `no_signal_class` | 不保留 | 0 | 用于表示接收机未收到信号的观测矩阵列号，必须在有效列范围内 |
 
@@ -171,7 +216,7 @@ ctest --test-dir build -R "radar" --output-on-failure
 ### 采样与坐标约定
 
 - 将实体挂载项设为 `"type": "radar", "enabled": true` 即可启用。更新周期 `update_period_s` 必须是场景 `dt` 的正整数倍。采样在回合第 0 步之后的周期整数倍执行，动态添加平台和从关键帧恢复时沿用相同时间点。
-- [SensorSystem](../engine/sensors/sensor_system.cpp) 在运动和信道事件之后、信念更新之前调用 [RadarSensor](../engine/sensors/radar_sensor.cpp)。每次采样对宿主平台以外的所有实体进行探测判断，不限制距离或视场。
+- [SensorSystem](../engine/sensors/sensor_system.cpp) 在运动和信道事件之后、信念更新之前调用 [RadarSensor](../engine/sensors/radar_sensor.cpp)。几何量测模型对宿主平台以外的所有实体进行探测判断，不限制距离或视场。
 - 安装偏移使用机体坐标，安装姿态相对机体。先用平台姿态旋转偏移得到天线位置，再把指向目标的向量旋转到雷达坐标系。方位角从局部 +X 朝 +Y 为正，俯仰角从局部 XY 平面向 +Z 为正。正上方或正下方的方位角取 0，零距离时两个角都取 0。
 
 `World::latest_sensor_scans()` 和 `SimulationRunner::latest_sensor_scans()` 返回各雷达最近一次扫描的副本。每帧包含时间、平台和传感器编号、天线位置、局部到 ENU 的旋转矩阵及量测列表。每条量测提供 `range_m`、`azimuth_rad`、`elevation_rad` 和可选的 `signal_class` 或 `iq`，不提供目标 ID、真实模式和目标世界坐标。首次采样前没有帧。已采样且既无探测回波又无虚警时，返回带时间戳的空帧。

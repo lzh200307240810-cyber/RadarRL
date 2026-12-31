@@ -1,27 +1,25 @@
 #pragma once
 
-#include <complex>
-#include <cstddef>
+#include "devices/antenna.h"
+#include "signals/waveform.h"
+
+#include <Eigen/Core>
+#include <cstdint>
 #include <random>
-#include <string_view>
-#include <vector>
 
 namespace sim {
 
-// One synthetic, isolated complex baseband observation per range/angle cell.
-struct IqConfig {
-    static constexpr std::size_t samples = 256;
-    static constexpr double sample_rate_hz = 25600.0;
-    double signal_power = 0.1;  // E[|signal|^2] averaged over an active block
-    double noise_power = 1.0;   // E[|noise|^2] per complex sample
-
-    void validate() const;
-    bool operator==(const IqConfig&) const = default;
+// Emitter relative to the receiving antenna at the first sample, in ENU.
+struct IqLink {
+    Eigen::Vector3d displacement_m = Eigen::Vector3d::Zero();
+    Eigen::Vector3d relative_velocity_mps = Eigen::Vector3d::Zero();
+    std::uint64_t seed = 0;  // Stable across scans of the same link.
+    Eigen::Vector3d tx_up_enu = Eigen::Vector3d::UnitZ();
+    Eigen::Vector3d rx_axis_enu = Eigen::Vector3d::UnitZ();
 };
 
-using IqBlock = std::vector<std::complex<float>>;
-
-[[nodiscard]] IqBlock sample_baseband(const IqConfig& config, std::string_view mode,
-                                      std::mt19937_64& rng);
+// Per-link contribution before receiver noise. Multiple transmitters may share a receiver.
+[[nodiscard]] IqEnvelope link_envelope(const Transmission& signal, const Antenna& tx,
+                                        const Antenna& rx, const IqLink& link, std::mt19937_64& rng);
 
 }  // namespace sim

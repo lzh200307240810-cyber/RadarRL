@@ -1,6 +1,7 @@
 #include "core/scene_loader.h"
 #include "core/simulation_runner.h"
 #include "sensors/radar_sensor.h"
+#include "sensors/pulse_doppler.h"
 
 #include <algorithm>
 #include <cmath>
@@ -328,6 +329,36 @@ void mixed_returns() {
     check(hit_first && hit_later, "measurement position identifies the real return");
 }
 
+void pulse_doppler() {
+    SensorMount mount{7, "radar", true};
+    auto& pd = mount.radar.pulse_doppler.emplace();
+    pd.retain_iq = true;
+    Entity host{1};
+    host.mount_sensor(mount);
+    World world({.01, {host, {2, "reflector", {90, 30, 15}, {9, 3, 1.5}}}});
+    const auto frames = world.advance_with_observations(5).frames;
+    const auto scan = world.latest_sensor_scans().at(0);
+    check(scan.radar_burst && scan.measurements.size() == 1, "missing pulse detection");
+    check(scan.radar_burst == frames.at(0).radar_burst, "duplicated receive cube");
+    world.reset();
+    auto burst = *scan.radar_burst;
+    check(detect_burst(burst) == scan.measurements, "IQ did not reproduce detections");
+    const auto original = scan.measurements.front();
+    // Shift one receive channel only. No scene or source coordinates reach the detector.
+    const auto stride = pd.fast_samples * pd.pulses;
+    for (std::size_t i = 0; i < stride; ++i) {
+        burst.iq[stride + i] *= std::polar(1.f, -0.5f);
+    }
+    const auto shifted = detect_burst(burst).at(0);
+    check(shifted.azimuth_rad < original.azimuth_rad - .1 &&
+          shifted.range_m == original.range_m && shifted.measured_doppler_hz == original.measured_doppler_hz,
+          "angle estimator ignored the measured phase");
+    std::fill(burst.iq.begin(), burst.iq.end(), std::complex<float>{});
+    check(detect_burst(burst).empty(), "zero samples produced a detection");
+    check(detect_burst(*frames.at(0).radar_burst) == scan.measurements,
+          "retained scan changed after reset or editing a copy");
+}
+
 int main(int argc, char** argv) try {
     if (argc != 2) throw std::invalid_argument("expected a test name");
     const std::string_view name = argv[1];
@@ -342,6 +373,7 @@ int main(int argc, char** argv) try {
     else if (name == "statistics") statistics();
     else if (name == "repeatability") repeatability();
     else if (name == "mixed_returns") mixed_returns();
+    else if (name == "pulse_doppler") pulse_doppler();
     else throw std::invalid_argument("unknown test name");
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

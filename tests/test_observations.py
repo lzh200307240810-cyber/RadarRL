@@ -68,6 +68,22 @@ class ObservationTests(unittest.TestCase):
         env.close()
         self.assertAlmostEqual(frames[0].measurements[0].range_m, 100.5)
 
+    def test_entity_views_keep_their_original_snapshot_alive(self):
+        world = World(IDEAL, capture_truth=True)
+        world.advance(10)
+        snapshot = world.snapshot()
+        frame = world.truth_frames()[0]
+        current, earlier = snapshot.entities[1], frame.entities[1]
+        self.assertIs(current, snapshot.entities[1])
+        self.assertIs(earlier, frame.entities[1])
+        del snapshot, frame
+        world.reset()
+        del world
+        self.assertAlmostEqual(current.position[0], 101.)
+        self.assertAlmostEqual(earlier.position[0], 100.5)
+        with self.assertRaises(AttributeError):
+            earlier.position = (0, 0, 0)
+
     def test_skipped_empty_and_detected(self):
         path = self.scene_with([
             {"id": 7, "type": "radar", "enabled": True, "radar": {"detection_probability": 0}},
